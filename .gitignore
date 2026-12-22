@@ -1,7 +1,10 @@
 /.vscode
 /build
 /dist
+/vcpkg
 /vcpkg_installed
+/package
+/site
 __pycache__
 *.egg-info
 *.pyc

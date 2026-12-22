@@ -1,45 +1,46 @@
-import os
+import platform
 import sys
-import glob
 
 from setuptools import Extension, setup
 
-libraries = ['datachannel']
-
-deps = os.path.abspath(glob.glob('vcpkg_installed/x64-*/')[0])
+arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
+libraries = ['datachannel', 'ssl', 'crypto', 'juice', 'usrsctp']
+extra_compile_args = ['-std=c++17']
+extra_link_args = []
 
 if sys.platform.startswith('linux'):
-    libraries.extend(['ssl', 'crypto', 'juice', 'usrsctp'])
+    triplet = f'{arch}-linux'
+    extra_link_args = ['-Wl,--exclude-libs,ALL']
+
+if sys.platform == 'darwin':
+    triplet = f'{arch}-osx'
+
+if sys.platform == 'win32':
+    triplet = f'{arch}-windows-static-md'
+    libraries = ['datachannel', 'libssl', 'libcrypto', 'juice', 'usrsctp']
+    libraries += ['ws2_32', 'iphlpapi', 'bcrypt', 'crypt32', 'advapi32', 'user32']
+    extra_compile_args = ['/std:c++17']
 
 ext = Extension(
-    name='datachannel.datachannel',
+    name='datachannel',
     sources=['./datachannel.cpp'],
-    define_macros=[
-        ('Py_LIMITED_API', 0x03090000),
-        ('PY_SSIZE_T_CLEAN', None),
-    ],
-    include_dirs=[f'{deps}/include'],
-    library_dirs=[f'{deps}/lib'],
+    include_dirs=[f'vcpkg_installed/{triplet}/include'],
+    library_dirs=[f'vcpkg_installed/{triplet}/lib'],
     libraries=libraries,
-    py_limited_api=True,
+    extra_compile_args=extra_compile_args,
+    extra_link_args=extra_link_args,
 )
 
 setup(
     name='datachannel',
-    version='0.4.0',
-    packages=['datachannel'],
+    version='0.5.0',
+    description='Peer-to-peer sockets for Python games',
+    long_description=open('README.md').read(),
+    long_description_content_type='text/markdown',
+    url='https://github.com/szabolcsdombi/datachannel',
+    license='MIT',
+    license_files=['LICENSE', 'licenses/*'],
+    py_modules=['_datachannel'],
     ext_modules=[ext],
-    # package_data={
-    #     'datachannel': [
-    #         'datachannel.dll',
-    #         'juice.dll',
-    #         'legacy.dll',
-    #         'libcrypto-3-x64.dll',
-    #         'libssl-3-x64.dll',
-    #         'datachannel.pyd',
-    #         'datachannel.abi3.so',
-    #     ],
-    # },
-    # include_package_data=True,
     python_requires='>=3.9',
 )

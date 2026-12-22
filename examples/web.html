@@ -2,36 +2,136 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="X-UA-Compatible" content="IE=edge">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Document</title>
+  <title>datachannel</title>
+  <style>
+    body { max-width: 640px; margin: 48px auto; padding: 0 16px; background: #1a1b26; color: #c0caf5; font: 16px/1.5 monospace; }
+    input { box-sizing: border-box; width: 100%; margin: 4px 0 20px; padding: 10px; background: #24283b; color: inherit; border: 1px solid #414868; font: inherit; }
+    code, #status { color: #9ece6a; }
+  </style>
 </head>
 <body>
+<p>Run <code>python examples/p2p.py host</code></p>
+<label>1. paste host code<input id="host" autofocus></label>
+<label>2. send this back, already copied<input id="reply" readonly onfocus="this.select()"></label>
+<p id="status">waiting for host code</p>
+<pre id="events"></pre>
+<pre id="frames"></pre>
 <script>
 
-let pc = new RTCPeerConnection();
-let dc = null;
+const CANDIDATES = ["host", "srflx", "relay"];
+const PRIORITY = {host: 126, srflx: 100, relay: 0};
 
-pc.ondatachannel = (event) => {
-  dc = event.channel;
+const encode = (sdp) => {
+  const ufrag = sdp.match(/a=ice-ufrag:(\S+)/)[1];
+  const pwd = sdp.match(/a=ice-pwd:(\S+)/)[1];
+  const fingerprint = sdp.match(/a=fingerprint:sha-256 (\S+)/)[1];
+  const candidates = [...sdp.matchAll(/a=candidate:\S+ 1 UDP \d+ ([\d.]+) (\d+) typ (srflx|relay)/gi)];
+  if (!candidates.length) {
+    throw new Error("no public ipv4 address");
+  }
+  const data = [
+    ...[...`${ufrag}-${pwd}-`].map((c) => c.charCodeAt(0)),
+    sdp.includes("a=setup:active") ? 1 : 0,
+    ...fingerprint.split(":").map((x) => parseInt(x, 16)),
+    ...candidates.flatMap(([, ip, port, typ]) => [CANDIDATES.indexOf(typ), ...ip.split(".").map(Number), port >> 8, port & 255]),
+  ];
+  return btoa(String.fromCharCode(...data));
+};
+
+const decode = (code) => {
+  const text = atob(code);
+  const [ufrag, pwd] = text.split("-");
+  const data = [...text.slice(ufrag.length + pwd.length + 2)].map((c) => c.charCodeAt(0));
+  const fingerprint = data.slice(1, 33).map((x) => x.toString(16).padStart(2, "0").toUpperCase()).join(":");
+  const candidates = [];
+  for (let i = 33; i < data.length; i += 7) {
+    const typ = CANDIDATES[data[i]];
+    const n = candidates.length + 1;
+    const priority = PRIORITY[typ] * 2 ** 24 + (65535 - n) * 256 + 255;
+    const ip = data.slice(i + 1, i + 5).join(".");
+    const port = data[i + 5] * 256 + data[i + 6];
+    candidates.push(`a=candidate:${n} 1 UDP ${priority} ${ip} ${port} typ ${typ}`);
+  }
+  return [
+    "v=0",
+    "o=rtc 0 0 IN IP4 127.0.0.1",
+    "s=-",
+    "t=0 0",
+    "a=group:BUNDLE 0",
+    `a=fingerprint:sha-256 ${fingerprint}`,
+    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+    "c=IN IP4 0.0.0.0",
+    "a=mid:0",
+    "a=sctp-port:5000",
+    "a=max-message-size:262144",
+    `a=setup:${data[0] ? "active" : "actpass"}`,
+    `a=ice-ufrag:${ufrag}`,
+    `a=ice-pwd:${pwd}`,
+    ...candidates,
+    "a=end-of-candidates",
+    "",
+  ].join("\r\n");
+};
+
+const host = document.querySelector("#host");
+const reply = document.querySelector("#reply");
+const status = document.querySelector("#status");
+const events = document.querySelector("#events");
+const frames = document.querySelector("#frames");
+
+const pc = new RTCPeerConnection({iceServers: [{urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"]}]});
+const channels = [
+  pc.createDataChannel("0", {negotiated: true, id: 0}),
+  pc.createDataChannel("1", {negotiated: true, id: 1, ordered: false, maxRetransmits: 0}),
+  pc.createDataChannel("2", {negotiated: true, id: 2}),
+];
+
+const show = (element, name) => (event) => {
+  element.textContent = `${name} ${new TextDecoder().decode(event.data)}`;
+};
+
+const play = () => {
+  status.textContent = "open";
+  let frame = 0;
+  const timer = setInterval(() => {
+    if (channels[0].readyState !== "open") {
+      clearInterval(timer);
+      return;
+    }
+    channels[1].send(`frame ${frame}`);
+    if (frame % 60 === 0) {
+      channels[0].send(`tick ${frame / 60}`);
+    }
+    frame += 1;
+  }, 1000 / 60);
+};
+
+const join = async () => {
+  status.textContent = "finding public address";
+  await pc.setRemoteDescription({sdp: decode(host.value), type: "offer"});
+  await pc.setLocalDescription(await pc.createAnswer());
+  while (pc.iceGatheringState !== "complete") {
+    await new Promise((resolve) => pc.addEventListener("icegatheringstatechange", resolve, {once: true}));
+  }
+  reply.value = encode(pc.localDescription.sdp);
+  status.textContent = "waiting for host to paste the reply";
+  navigator.clipboard.writeText(reply.value);
+};
+
+for (const dc of channels) {
   dc.binaryType = "arraybuffer";
-  dc.onopen = () => {
-    console.log('sendChannel has opened');
-  };
-  dc.onclose = () => {
-    console.log('sendChannel has closed');
-  };
-  dc.onmessage = (event) => {
-    console.log(event.data);
-  };
+}
+channels[0].onopen = play;
+channels[0].onclose = () => status.textContent = "closed, reload to try again";
+channels[0].onmessage = show(events, "events");
+channels[1].onmessage = show(frames, "frames");
+pc.onicecandidateerror = (event) => console.log("stun error", event.url, event.errorCode, event.errorText);
+pc.onconnectionstatechange = () => {
+  if (pc.connectionState === "failed") {
+    status.textContent = "failed, reload to try again";
+  }
 };
-
-const startSession = async (sdp) => {
-  pc.setRemoteDescription({sdp: atob(sdp), type: "offer"});
-  const local = await pc.createAnswer();
-  pc.setLocalDescription(local);
-  console.log(btoa(local.sdp));
-};
+host.oninput = () => join().catch((error) => status.textContent = `${error.message}, reload to try again`);
 
 </script>
 </body>

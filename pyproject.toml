@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[tool.cibuildwheel]
+archs = "auto64"
+skip = "*-musllinux*"
+
+[tool.cibuildwheel.linux]
+before-all = "yum install -y zip unzip perl-core kernel-headers && git clone -q https://github.com/microsoft/vcpkg && vcpkg/bootstrap-vcpkg.sh -disableMetrics && vcpkg/vcpkg install"
+
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
+before-all = "git clone -q https://github.com/microsoft/vcpkg && vcpkg/bootstrap-vcpkg.sh -disableMetrics && vcpkg/vcpkg install"
+
+[tool.cibuildwheel.windows]
+before-all = 'git clone -q https://github.com/microsoft/vcpkg && vcpkg\bootstrap-vcpkg.bat -disableMetrics && vcpkg\vcpkg install'

@@ -1,9 +1,9 @@
 {
   "name": "example",
   "version": "1.0",
-  "builtin-baseline": "93895b28ea7bc8cda10f156c5d336f3fc070f8b1",
-  "dependencies": ["libdatachannel"],
+  "builtin-baseline": "5e414067b97f3bf65f33057b407bc51e56abf413",
+  "dependencies": [{"name": "libdatachannel", "default-features": false}],
   "overrides": [
-    {"name": "libdatachannel", "version": "0.18.2"}
+    {"name": "libdatachannel", "version": "0.25.0"}
   ]
 }
